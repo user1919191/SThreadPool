@@ -1,6 +1,7 @@
 package com.Thread.superthreadpool.RejectHandler;
 
 import com.Thread.superthreadpool.CommonThreadPool;
+import com.Thread.superthreadpool.DynamicThreadPool;
 import com.Thread.superthreadpool.EnhancedThreadPool;
 
 /**
@@ -10,4 +11,6 @@ import com.Thread.superthreadpool.EnhancedThreadPool;
         void rejectedExecution(Runnable r, CommonThreadPool executor);
 
         void rejectedExecution(Runnable r, EnhancedThreadPool executor);
+
+        void rejectedExecution(Runnable r, DynamicThreadPool executor);
     }
