@@ -1,0 +1,35 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: super-thread-pool
+
+# Apollo配置
+app:
+  id: ${spring.application.name}
+apollo:
+  meta: http://localhost:8080
+  bootstrap:
+    enabled: true
+    namespaces: application
+
+# 线程池默认配置
+threadpool:
+  corePoolSize: 5
+  maximumPoolSize: 10
+  keepAliveTime: 60
+  timeUnit: SECONDS
+  queueCapacity: 100
+  rejectPolicy: AbortPolicy
+  enableDynamicAdjust: true
+  adjustThreshold: 80
+  adjustInterval: 30
+  enableQueueResize: true
+  queueExpandThreshold: 80
+  queueReduceThreshold: 20
+  queueExpandStep: 50
+  queueReduceStep: 50
+  maxQueueCapacity: 1000
+  minQueueCapacity: 50
+  enablePreheat: true
