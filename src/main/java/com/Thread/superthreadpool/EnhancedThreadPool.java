@@ -38,10 +38,32 @@ public class EnhancedThreadPool {
     private final LongAdder taskCount = new LongAdder();
     private final LongAdder completedTaskCount = new LongAdder();
     private final LongAdder rejectCount = new LongAdder();
+    private final AtomicInteger queueExpandCount = new AtomicInteger(0);
+    private final AtomicInteger queueReduceCount = new AtomicInteger(0);
+    private final AtomicInteger reachMaxCorePoolSizeCount = new AtomicInteger(0);
+    private final AtomicInteger reachQueueThresholdCount = new AtomicInteger(0);
 
     // 状态
     private String threadPoolId;
     private String threadPoolStatus;
+
+    // 锁
+    private final ReentrantLock mainLock = new ReentrantLock();
+
+    // 终止同步器
+    private final TerminationSync terminationSync = new TerminationSync();
+
+    class TerminationSync extends AbstractQueuedSynchronizer {
+        @Override
+        protected int tryAcquireShared(int arg) {
+            return isShutdown && workers.isEmpty() ? 1 : -1;
+        }
+
+        @Override
+        protected boolean tryReleaseShared(int arg) {
+            return true;
+        }
+    }
 
     // 工作线程
     class Worker implements Runnable {
@@ -192,6 +214,11 @@ public class EnhancedThreadPool {
 
         // 从工作线程集合中移除
         workers.remove(worker);
+
+        // 通知等待终止的线程
+        if (isShutdown && workers.isEmpty()) {
+            terminationSync.releaseShared(1);
+        }
     }
 
     /**
@@ -234,6 +261,160 @@ public class EnhancedThreadPool {
         return isShutdown;
     }
 
+    /**
+     * 预热所有核心线程
+     */
+    public int prestartAllCoreThreads() {
+        int started = 0;
+        mainLock.lock();
+        try {
+            while (workers.size() < corePoolSize) {
+                if (addWorker(null)) {
+                    started++;
+                }
+            }
+            log.info("Prestarted {} core threads", started);
+        } finally {
+            mainLock.unlock();
+        }
+        return started;
+    }
+
+    /**
+     * 等待线程池终止
+     */
+    public boolean awaitTermination(long timeout, TimeUnit unit) throws InterruptedException {
+        long nanos = unit.toNanos(timeout);
+        mainLock.lock();
+        try {
+            while (!isShutdown || !workers.isEmpty()) {
+                if (nanos <= 0) {
+                    return false;
+                }
+                long waitTime = Math.min(nanos, 1000000000L);
+                Thread.sleep(waitTime / 1000000, (int)(waitTime % 1000000));
+                nanos -= waitTime;
+            }
+            return true;
+        } finally {
+            mainLock.unlock();
+        }
+    }
+
+    /**
+     * 动态调整核心线程数
+     */
+    public void setCorePoolSize(int newCorePoolSize) {
+        if (newCorePoolSize < 0 || newCorePoolSize > maximumPoolSize) {
+            throw new IllegalArgumentException("Invalid corePoolSize: " + newCorePoolSize);
+        }
+
+        mainLock.lock();
+        try {
+            int oldCorePoolSize = this.corePoolSize;
+            this.corePoolSize = newCorePoolSize;
+
+            if (newCorePoolSize > oldCorePoolSize) {
+                int delta = newCorePoolSize - oldCorePoolSize;
+                for (int i = 0; i < delta && workers.size() < newCorePoolSize; i++) {
+                    addWorker(null);
+                }
+                log.info("Increased corePoolSize from {} to {}", oldCorePoolSize, newCorePoolSize);
+            } else if (newCorePoolSize < oldCorePoolSize) {
+                log.info("Decreased corePoolSize from {} to {}", oldCorePoolSize, newCorePoolSize);
+            }
+        } finally {
+            mainLock.unlock();
+        }
+    }
+
+    /**
+     * 动态调整最大线程数
+     */
+    public void setMaximumPoolSize(int newMaximumPoolSize) {
+        if (newMaximumPoolSize <= 0 || newMaximumPoolSize < corePoolSize) {
+            throw new IllegalArgumentException("Invalid maximumPoolSize: " + newMaximumPoolSize);
+        }
+
+        mainLock.lock();
+        try {
+            int oldMaximumPoolSize = this.maximumPoolSize;
+            this.maximumPoolSize = newMaximumPoolSize;
+            log.info("Changed maximumPoolSize from {} to {}", oldMaximumPoolSize, newMaximumPoolSize);
+        } finally {
+            mainLock.unlock();
+        }
+    }
+
+    /**
+     * 动态调整keepAliveTime
+     */
+    public void setKeepAliveTime(long time) {
+        if (time < 0) {
+            throw new IllegalArgumentException("Invalid keepAliveTime: " + time);
+        }
+        mainLock.lock();
+        try {
+            long oldKeepAliveTime = this.keepAliveTime;
+            this.keepAliveTime = time;
+            log.info("Changed keepAliveTime from {} to {} {}", oldKeepAliveTime, time, unit);
+        } finally {
+            mainLock.unlock();
+        }
+    }
+
+    /**
+     * 获取当前队列容量使用率
+     */
+    public int getQueueUsagePercent() {
+        if (workQueue instanceof LinkedBlockingQueue) {
+            int capacity = workQueue.size() + workQueue.remainingCapacity();
+            if (capacity == 0) return 0;
+            return (workQueue.size() * 100) / capacity;
+        }
+        return 0;
+    }
+
+    /**
+     * 获取当前线程池负载
+     */
+    public int getPoolLoadPercent() {
+        if (maximumPoolSize == 0) return 0;
+        return (workers.size() * 100) / maximumPoolSize;
+    }
+
+    public int getCorePoolSize() {
+        return corePoolSize;
+    }
+
+    public int getMaximumPoolSize() {
+        return maximumPoolSize;
+    }
+
+    public long getKeepAliveTime() {
+        return keepAliveTime;
+    }
+
+    public int getActiveCount() {
+        return workers.size();
+    }
+
+    public int getQueueSize() {
+        return workQueue.size();
+    }
+
+    public long getTaskCount() {
+        return taskCount.sum();
+    }
+
+    public long getCompletedTaskCount() {
+        return completedTaskCount.sum();
+    }
+
+    public long getRejectedTaskCount() {
+        return rejectCount.sum();
+    }
+
 
     /**
      * 获取监控数据
@@ -249,6 +430,13 @@ public class EnhancedThreadPool {
         monitorData.setKeepAliveTime(keepAliveTime);
         monitorData.setRejectPolicy(rejectedExecutionHandler.getClass().getSimpleName());
         monitorData.setUnit(unit);
+        monitorData.setCompleteTaskCount((int) completedTaskCount.sum());
+        monitorData.setRejectTaskCount((int) rejectCount.sum());
+        monitorData.setTotalTaskCount((int) taskCount.sum());
+        monitorData.setQueueExpandCount(queueExpandCount.get());
+        monitorData.setQueueReduceCount(queueReduceCount.get());
+        monitorData.setReachMaxCorePoolSizeCount(reachMaxCorePoolSizeCount.get());
+        monitorData.setReachQueueThresholdCount(reachQueueThresholdCount.get());
         return monitorData;
     }
 }
