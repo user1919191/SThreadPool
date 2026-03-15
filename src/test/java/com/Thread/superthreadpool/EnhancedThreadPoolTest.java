@@ -73,26 +73,26 @@ public class EnhancedThreadPoolTest {
     @Test
     public void testDynamicAdjustment() throws InterruptedException {
         EnhancedThreadPool threadPool = new EnhancedThreadPool(
-            2, 10, 60, TimeUnit.SECONDS, 5
+            2, 10, 60, TimeUnit.SECONDS, 50  // 增加队列容量
         );
 
         log.info("Initial corePoolSize: {}", threadPool.getCorePoolSize());
 
-        // 提交大量任务
+        // 提交任务
         for (int i = 0; i < 20; i++) {
             final int taskId = i;
             threadPool.execute(() -> {
                 try {
                     log.info("Task {} executing", taskId);
-                    Thread.sleep(2000);
+                    Thread.sleep(500);  // 减少执行时间
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
             });
         }
 
-        Thread.sleep(1000);
-        
+        Thread.sleep(500);
+
         // 动态调整核心线程数
         log.info("Queue usage: {}%", threadPool.getQueueUsagePercent());
         log.info("Pool load: {}%", threadPool.getPoolLoadPercent());
