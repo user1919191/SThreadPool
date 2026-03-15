@@ -33,3 +33,25 @@ threadpool:
   maxQueueCapacity: 1000
   minQueueCapacity: 50
   enablePreheat: true
+
+# Actuator + Prometheus
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus,metrics
+  endpoint:
+    prometheus:
+      enabled: true
+  metrics:
+    export:
+      prometheus:
+        enabled: true
+        descriptions: true
+    tags:
+      application: ${spring.application.name}
+
+# 自定义指标配置
+metrics:
+  pool:
+    scan-interval-ms: 15000
